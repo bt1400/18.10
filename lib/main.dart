@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'dart:async' show Timer;
 import 'dart:io' show Directory, File, Platform, ZLibCodec;
 import 'dart:math' show Random;
@@ -3067,7 +3067,7 @@ class OzetTab extends StatelessWidget {
             ),
             const Padding(
               padding: EdgeInsets.all(8),
-              child: Text('L/birim: litre ÷ (saat veya sefer). Mazot ₺ = litre × ortalama litre fiyatı (Gider'deki petrol/mazot ödemeleri ÷ toplam litre).', style: TextStyle(color: grey, fontSize: 12)),
+              child: Text("L/birim: litre ÷ (saat veya sefer). Mazot ₺ = litre × ortalama litre fiyatı (Gider'deki petrol/mazot ödemeleri ÷ toplam litre).", style: TextStyle(color: grey, fontSize: 12)),
             ),
           ]),
         );
