@@ -791,49 +791,53 @@ class DonutBox extends StatelessWidget {
   final List<String> labels;
   final List<double> values;
   final List<Color> colors;
-  const DonutBox({super.key, required this.title, required this.center, required this.sub, required this.labels, required this.values, required this.colors});
+  final bool compact;
+  final VoidCallback? onTap;
+  const DonutBox({super.key, required this.title, required this.center, required this.sub, required this.labels, required this.values, required this.colors, this.compact = false, this.onTap});
   @override
-  Widget build(BuildContext context) => Box(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-          const SizedBox(height: 10),
-          Row(children: [
-            TweenAnimationBuilder<double>(
-              tween: Tween<double>(begin: 0, end: 1),
-              duration: const Duration(milliseconds: 1100),
-              curve: Curves.easeOutCubic,
-              builder: (c, t, _) => SizedBox(
-                width: 124,
-                height: 124,
-                child: Stack(alignment: Alignment.center, children: [
-                  CustomPaint(size: const Size.square(124), painter: _DonutPainter(values, colors, t, lineC(c))),
-                  SizedBox(
-                      width: 70,
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        FittedBox(fit: BoxFit.scaleDown, child: Text(center, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17))),
-                        Text(sub, style: const TextStyle(fontSize: 10, color: grey)),
-                      ])),
-                ]),
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(children: [
-                for (var i = 0; i < labels.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 3),
-                    child: Row(children: [
-                      Container(width: 10, height: 10, decoration: BoxDecoration(color: colors[i % colors.length], shape: BoxShape.circle)),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(labels[i], maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5))),
-                      Text(tl(values[i]), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
-                    ]),
-                  ),
-              ]),
-            ),
-          ]),
+  Widget build(BuildContext context) {
+    final size = compact ? 104.0 : 124.0;
+    final ring = TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 1100),
+      curve: Curves.easeOutCubic,
+      builder: (c, t, _) => SizedBox(
+        width: size,
+        height: size,
+        child: Stack(alignment: Alignment.center, children: [
+          CustomPaint(size: Size.square(size), painter: _DonutPainter(values, colors, t, lineC(c))),
+          SizedBox(
+              width: size * .56,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                FittedBox(fit: BoxFit.scaleDown, child: Text(center, style: TextStyle(fontWeight: FontWeight.w800, fontSize: compact ? 14 : 17))),
+                Text(sub, style: TextStyle(fontSize: compact ? 9 : 10, color: grey)),
+              ])),
         ]),
-      );
+      ),
+    );
+    final legend = Column(children: [
+      for (var i = 0; i < labels.length; i++)
+        Padding(
+          padding: EdgeInsets.symmetric(vertical: compact ? 2 : 3),
+          child: Row(children: [
+            Container(width: compact ? 8 : 10, height: compact ? 8 : 10, decoration: BoxDecoration(color: colors[i % colors.length], shape: BoxShape.circle)),
+            SizedBox(width: compact ? 6 : 8),
+            Expanded(child: Text(labels[i], maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: compact ? 11.5 : 12.5))),
+            Text(tl(values[i]), style: TextStyle(fontWeight: FontWeight.w700, fontSize: compact ? 11 : 12.5)),
+          ]),
+        ),
+    ]);
+    return Box(
+      onTap: onTap,
+      pad: EdgeInsets.all(compact ? 12 : 14),
+      bottom: compact ? 0 : 10,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, maxLines: compact ? 2 : 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, fontSize: compact ? 13 : 14)),
+        const SizedBox(height: 10),
+        if (compact) ...[Center(child: ring), const SizedBox(height: 10), legend] else Row(children: [ring, const SizedBox(width: 14), Expanded(child: legend)]),
+      ]),
+    );
+  }
 }
 
 // Özet ekranının üstündeki marka bandı (logo + firma + tarih)
@@ -3235,6 +3239,24 @@ class OzetTab extends StatelessWidget {
           dgLabels.add('Diğer');
           dgVals.add(kalemSrt.skip(5).fold(0.0, (a, e) => a + e.value));
         }
+        Widget donutTahsilat(bool cp) => DonutBox(
+            title: 'Tahsilat durumu (${aylar[m]})',
+            center: '%${borcT > 0 ? (alinan / borcT * 100).round() : 0}',
+            sub: 'tahsil edildi',
+            labels: const ['Alınan', 'Kalan'],
+            values: [alinan, (borcT - alinan) < 0 ? 0.0 : (borcT - alinan)],
+            colors: const [green, red],
+            compact: cp,
+            onTap: () => push(c, const TahsilatPage()));
+        Widget donutGider(bool cp) => DonutBox(
+            title: 'Gider dağılımı (${aylar[m]})',
+            center: tl(gider),
+            sub: 'toplam',
+            labels: dgLabels,
+            values: dgVals,
+            colors: donutPal,
+            compact: cp,
+            onTap: () => goTab?.call(6));
         return Scaffold(
           appBar: AppBar(title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('Özet ve Analiz'), Text('Sürüm 15 · 2.4.0+14 · ${Nat.ad}', style: const TextStyle(fontSize: 10.5, color: Colors.white70, fontWeight: FontWeight.w400))]), actions: [
             const AyDrop(),
@@ -3271,15 +3293,21 @@ class OzetTab extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
-            if (borcT > 0)
-              DonutBox(
-                  title: 'Tahsilat durumu (${aylar[m]})',
-                  center: '%${(alinan / borcT * 100).round()}',
-                  sub: 'tahsil edildi',
-                  labels: const ['Alınan', 'Kalan'],
-                  values: [alinan, (borcT - alinan) < 0 ? 0.0 : (borcT - alinan)],
-                  colors: const [green, red]),
-            if (gider > 0) DonutBox(title: 'Gider dağılımı (${aylar[m]})', center: tl(gider), sub: 'toplam', labels: dgLabels, values: dgVals, colors: donutPal),
+            if (borcT > 0 && gider > 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: IntrinsicHeight(
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Expanded(child: donutTahsilat(true)),
+                    const SizedBox(width: 10),
+                    Expanded(child: donutGider(true)),
+                  ]),
+                ),
+              )
+            else ...[
+              if (borcT > 0) donutTahsilat(false),
+              if (gider > 0) donutGider(false),
+            ],
             Box(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Row(children: [Icon(Icons.local_gas_station, size: 18, color: orange), SizedBox(width: 6), Text('Mazot', style: TextStyle(fontWeight: FontWeight.w700))]),
