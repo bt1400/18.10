@@ -9,55 +9,155 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Windows surumu (dosyadan yedek yukleme dahil)
+
+      - name: 0) Tani (flutter doctor + pubspec + paket kontrolu)
+        shell: bash
+        run: |
+          echo "=== Flutter version ==="
+          flutter --version
+          echo "=== Flutter doctor ==="
+          flutter doctor -v || true
+          echo "=== pubspec_win.yaml ==="
+          cat pubspec_win.yaml || echo "YOK"
+          echo "=== pubspec_win2.yaml ==="
+          cat pubspec_win2.yaml || echo "YOK"
+          echo "=== pubspec.yaml ==="
+          cat pubspec.yaml || echo "YOK"
+          echo "=== Gerekli paket kontrolu (pubspec_win.yaml) ==="
+          for pkg in http path_provider pdf image_picker share_plus url_launcher printing file_selector; do
+            if grep -qE "^\s+$pkg\s*:" pubspec_win.yaml 2>/dev/null; then
+              echo "  $pkg: VAR"
+            else
+              echo "  $pkg: YOK (gerekli!)"
+            fi
+          done
+          echo "=== windows_icon ==="
+          ls -la windows_icon/ 2>/dev/null || echo "windows_icon/ YOK"
+          echo "=== assets ==="
+          ls -la assets/ 2>/dev/null | head -30 || echo "assets/ YOK"
+
+      - name: 1) Windows surumu (dosyadan yukleme + YAZDIRMA)
         id: wfull
         continue-on-error: true
         shell: bash
         run: |
+          set -eo pipefail
+          rm -rf build_win
           flutter create --platforms=windows --org com.benim --project-name dosya_programi build_win
           cp pubspec_win.yaml build_win/pubspec.yaml
           rm -rf build_win/lib build_win/assets
           cp -r lib build_win/lib
           cp native_win/native.dart build_win/lib/native.dart
           cp -r assets build_win/assets
-          cp windows_icon/app_icon.ico build_win/windows/runner/resources/app_icon.ico
-          sed -i 's/set(BINARY_NAME "dosya_programi")/set(BINARY_NAME "IsTakip")/' build_win/windows/CMakeLists.txt
-          sed -i 's/L"dosya_programi"/L"Is Takip"/' build_win/windows/runner/main.cpp
+          if [ -f windows_icon/app_icon.ico ]; then
+            cp windows_icon/app_icon.ico build_win/windows/runner/resources/app_icon.ico
+          fi
+          sed -i 's/set(BINARY_NAME "dosya_programi")/set(BINARY_NAME "IsTakip")/' build_win/windows/CMakeLists.txt || true
+          sed -i 's/L"dosya_programi"/L"Is Takip"/' build_win/windows/runner/main.cpp || true
+          sed -i 's/SW_SHOWNORMAL/SW_SHOWMAXIMIZED/' build_win/windows/runner/win32_window.cpp || true
           cd build_win
-          flutter pub get
-          flutter build windows --release
-      - name: Temel Windows surumu (yukaridaki derlenmezse)
+          flutter pub get 2>&1 | tee ../build_log_1.txt
+          flutter build windows --release 2>&1 | tee -a ../build_log_1.txt
+
+      - name: 2) Windows surumu, yazdirmasiz (1 derlenmezse)
+        id: wfull2
         if: steps.wfull.outcome != 'success'
+        continue-on-error: true
         shell: bash
         run: |
+          set -eo pipefail
+          rm -rf build_win
+          flutter create --platforms=windows --org com.benim --project-name dosya_programi build_win
+          cp pubspec_win2.yaml build_win/pubspec.yaml
+          rm -rf build_win/lib build_win/assets
+          cp -r lib build_win/lib
+          cp native_win2/native.dart build_win/lib/native.dart
+          cp -r assets build_win/assets
+          if [ -f windows_icon/app_icon.ico ]; then
+            cp windows_icon/app_icon.ico build_win/windows/runner/resources/app_icon.ico
+          fi
+          sed -i 's/set(BINARY_NAME "dosya_programi")/set(BINARY_NAME "IsTakip")/' build_win/windows/CMakeLists.txt || true
+          sed -i 's/L"dosya_programi"/L"Is Takip"/' build_win/windows/runner/main.cpp || true
+          sed -i 's/SW_SHOWNORMAL/SW_SHOWMAXIMIZED/' build_win/windows/runner/win32_window.cpp || true
+          cd build_win
+          flutter pub get 2>&1 | tee ../build_log_2.txt
+          flutter build windows --release 2>&1 | tee -a ../build_log_2.txt
+
+      - name: 3) Temel Windows surumu (ikisi de derlenmezse)
+        id: wfull3
+        if: steps.wfull.outcome != 'success' && steps.wfull2.outcome != 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -eo pipefail
           rm -rf build_win
           flutter create --platforms=windows --org com.benim --project-name dosya_programi build_win
           cp pubspec.yaml build_win/pubspec.yaml
           rm -rf build_win/lib build_win/assets
           cp -r lib build_win/lib
           cp -r assets build_win/assets
-          cp windows_icon/app_icon.ico build_win/windows/runner/resources/app_icon.ico
-          sed -i 's/set(BINARY_NAME "dosya_programi")/set(BINARY_NAME "IsTakip")/' build_win/windows/CMakeLists.txt
-          sed -i 's/L"dosya_programi"/L"Is Takip"/' build_win/windows/runner/main.cpp
+          if [ -f windows_icon/app_icon.ico ]; then
+            cp windows_icon/app_icon.ico build_win/windows/runner/resources/app_icon.ico
+          fi
+          sed -i 's/set(BINARY_NAME "dosya_programi")/set(BINARY_NAME "IsTakip")/' build_win/windows/CMakeLists.txt || true
+          sed -i 's/L"dosya_programi"/L"Is Takip"/' build_win/windows/runner/main.cpp || true
+          sed -i 's/SW_SHOWNORMAL/SW_SHOWMAXIMIZED/' build_win/windows/runner/win32_window.cpp || true
           cd build_win
-          flutter pub get
-          flutter build windows --release
+          flutter pub get 2>&1 | tee ../build_log_3.txt
+          flutter build windows --release 2>&1 | tee -a ../build_log_3.txt
+
+      - name: Build loglarini yukle (her zaman)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build-logs
+          path: build_log_*.txt
+          if-no-files-found: ignore
+
+      - name: Sonuc kontrolu
+        if: always()
+        shell: bash
+        run: |
+          if [ "${{ steps.wfull.outcome }}" = "success" ]; then
+            echo "BASARILI: 1) TAM surum derlendi"
+            echo "BUILD_VERSION=full" >> $GITHUB_ENV
+          elif [ "${{ steps.wfull2.outcome }}" = "success" ]; then
+            echo "BASARILI: 2) TAM surum (yazdirmasiz) derlendi"
+            echo "BUILD_VERSION=full2" >> $GITHUB_ENV
+          elif [ "${{ steps.wfull3.outcome }}" = "success" ]; then
+            echo "BASARILI: 3) TEMEL surum derlendi"
+            echo "BUILD_VERSION=base" >> $GITHUB_ENV
+          else
+            echo "::error::HATA: Hicbir Windows surumu derlenemedi. windows-build-logs artifact'indaki build_log_*.txt dosyalarinda ilk 'Error:' satirina bakin."
+            exit 1
+          fi
+
       - name: Paketle (internetsiz bilgisayar icin gerekli DLL'lerle)
+        if: env.BUILD_VERSION != ''
         shell: pwsh
         run: |
           $rel = "build_win/build/windows/x64/runner/Release"
+          if (-not (Test-Path $rel)) {
+            Write-Host "Release klasoru bulunamadi: $rel"
+            exit 1
+          }
           foreach ($f in "msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll") {
             Copy-Item "C:\Windows\System32\$f" $rel -ErrorAction SilentlyContinue
           }
           New-Item -ItemType Directory -Force cikti | Out-Null
           Compress-Archive -Path "$rel/*" -DestinationPath cikti/IsTakip-Windows-Tasinabilir.zip
+          Add-Content $env:GITHUB_STEP_SUMMARY "### Windows surumu derlendi (surum: $env:BUILD_VERSION)"
+
       - name: Kurulum programi olustur (Inno Setup)
+        if: env.BUILD_VERSION != ''
         continue-on-error: true
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DSrcDir=$PWD\build_win\build\windows\x64\runner\Release" "/O$PWD\cikti" installer\is_takip.iss
+
       - uses: actions/upload-artifact@v4
+        if: env.BUILD_VERSION != ''
         with:
           name: windows-kurulum
           path: cikti/*
