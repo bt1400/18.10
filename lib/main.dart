@@ -220,6 +220,17 @@ class Store extends ChangeNotifier {
     return null;
   }
 
+  // Karlılığa dahil edilecek gider kalemleri (norm edilmiş adlar). null = hepsi dahil.
+  Set<String>? get karDahil {
+    try {
+      final v = ayar['kar_dahil'];
+      if (v == null || v.isEmpty) return null;
+      return {for (final e in jsonDecode(v) as List) e.toString()};
+    } catch (_) {
+      return null;
+    }
+  }
+
   // Her işin gerçek kazancı: iş tutarı - yakıt payı - bakım payı - genel gider payı
   Map<String, JobProfit> get profit {
     if (_pf != null) return _pf!;
@@ -245,9 +256,11 @@ class Store extends ChangeNotifier {
       bak[k] = (bak[k] ?? 0) + toD(r['tutar']);
     }
     if (ayar['genel_gider'] != '0') {
+      final dh = karDahil;
       for (final r in giderler) {
         final t = r['tarih'] ?? '';
         if (yakitOde(r) || t.length < 7) continue;
+        if (dh != null && !dh.contains(norm(r['kalem'] ?? ''))) continue;
         gen[t.substring(0, 7)] = (gen[t.substring(0, 7)] ?? 0) + toD(r['tutar']);
       }
     }
@@ -4412,6 +4425,123 @@ class _Agg {
   }
 }
 
+// Karlılık analizine hangi gider kalemlerinin gireceğini seçtiren ekran
+Future<void> karKalemSec(BuildContext c) async {
+  final tot = <String, double>{}, cnt = <String, int>{}, nm = <String, String>{};
+  for (final r in S.giderler) {
+    if (yakitOde(r)) continue; // yakıt ödemeleri zaten mazot kayıtlarından hesaplanıyor
+    final k = norm(r['kalem'] ?? '');
+    final raw = (r['kalem'] ?? '').trim();
+    tot[k] = (tot[k] ?? 0) + toD(r['tutar']);
+    cnt[k] = (cnt[k] ?? 0) + 1;
+    nm.putIfAbsent(k, () => raw.isEmpty ? '(Adsız kalem)' : raw);
+  }
+  final keys = tot.keys.toList()..sort((a, b) => tot[b]!.compareTo(tot[a]!));
+  final sel = <String>{...(S.karDahil ?? keys.toSet())};
+  var filt = '';
+  await showModalBottomSheet(
+    context: c,
+    isScrollControlled: true,
+    builder: (x) => StatefulBuilder(builder: (x, set) {
+      final q = norm(filt);
+      final shown = keys.where((k) => q.isEmpty || k.contains(q)).toList();
+      final inc = keys.where(sel.contains).fold<double>(0.0, (a, k) => a + tot[k]!);
+      return SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(x).size.height * .88,
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 8, 0),
+              child: Row(children: [
+                const Expanded(child: Text('Karlılığa dahil edilecek giderler', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+                IconButton(onPressed: () => Navigator.pop(x), icon: const Icon(Icons.close)),
+              ]),
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: Text('İşaretli kalemler, işlerin tutarına göre paylaştırılıp kârdan düşülür. İşaretsiz kalemler karlılık hesabına girmez (Gider sekmesi ve Özet etkilenmez).', style: TextStyle(fontSize: 12, color: grey)),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+              child: TextField(
+                onChanged: (v) => set(() => filt = v),
+                decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: 'Kalem ara', isDense: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+              ),
+            ),
+            if (S.gKatList.isNotEmpty)
+              SizedBox(
+                height: 42,
+                child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
+                  for (final cat in S.gKatList)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ActionChip(
+                        label: Text(cat),
+                        onPressed: () {
+                          final ks = keys.where((k) => S.gKat[k] == cat).toList();
+                          if (ks.isEmpty) return;
+                          set(() {
+                            if (ks.every(sel.contains)) {
+                              sel.removeAll(ks);
+                            } else {
+                              sel.addAll(ks);
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                ]),
+              ),
+            Row(children: [
+              const SizedBox(width: 8),
+              TextButton(onPressed: () => set(() => sel.addAll(keys)), child: const Text('Tümünü seç')),
+              TextButton(onPressed: () => set(sel.clear), child: const Text('Hiçbirini seçme')),
+              const Spacer(),
+              Text('${sel.where(keys.contains).length}/${keys.length}', style: const TextStyle(color: grey)),
+              const SizedBox(width: 16),
+            ]),
+            const Divider(height: 1),
+            Expanded(
+              child: ListView(children: [
+                for (final k in shown)
+                  CheckboxListTile(
+                    dense: true,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: sel.contains(k),
+                    onChanged: (v) => set(() => v == true ? sel.add(k) : sel.remove(k)),
+                    title: Text(nm[k]!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text('${cnt[k]} kayıt${(S.gKat[k] ?? '').isEmpty ? '' : ' · ${S.gKat[k]}'}', style: const TextStyle(fontSize: 11.5)),
+                    secondary: Text(tl(tot[k]!), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+              ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: amber, foregroundColor: Colors.white, minimumSize: const Size(0, 48)),
+                  onPressed: () {
+                    final chosen = keys.where(sel.contains).toList();
+                    if (chosen.length == keys.length) {
+                      S.ayar.remove('kar_dahil');
+                    } else {
+                      S.ayar['kar_dahil'] = jsonEncode(chosen);
+                    }
+                    S.commit();
+                    Navigator.pop(x);
+                  },
+                  child: Text('Uygula · dahil edilen ${tl(inc)}'),
+                ),
+              ),
+            ),
+          ]),
+        ),
+      );
+    }),
+  );
+}
+
 class KarlilikPage extends StatefulWidget {
   const KarlilikPage({super.key});
   @override
@@ -4463,6 +4593,28 @@ class _KarState extends State<KarlilikPage> {
                 S.commit();
               },
             ),
+            Builder(builder: (cc) {
+              final dh = S.karDahil;
+              final acik = S.ayar['genel_gider'] != '0';
+              final disarda = dh == null ? 0.0 : sum(S.giderler.where((r) => !yakitOde(r) && !dh.contains(norm(r['kalem'] ?? ''))), (r) => toD(r['tutar']));
+              final adet = dh == null ? 0 : S.giderler.where((r) => !yakitOde(r)).map((r) => norm(r['kalem'] ?? '')).toSet().where(dh.contains).length;
+              return Box(
+                pad: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                bottom: 8,
+                onTap: acik ? () => karKalemSec(cc) : null,
+                child: Row(children: [
+                  const Icon(Icons.tune, color: amber),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text('Hangi gider kalemleri dahil?', style: TextStyle(fontWeight: FontWeight.w700)),
+                      Text(!acik ? 'Önce "Genel giderleri iş payına kat" anahtarını açın' : (dh == null ? 'Tüm gider kalemleri dahil' : '$adet kalem seçili · hesaba katılmayan ${tl(disarda)}'), style: const TextStyle(fontSize: 12, color: grey)),
+                    ]),
+                  ),
+                  if (acik) const Icon(Icons.chevron_right, color: grey),
+                ]),
+              );
+            }),
             Wrap(spacing: 8, children: [
               for (final e in const [['İşler', 0], ['Müşteriler', 1], ['Makinalar', 2]]) ChoiceChip(label: Text(e[0] as String), selected: seg == e[1], onSelected: (_) => setState(() => seg = e[1] as int)),
             ]),
