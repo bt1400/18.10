@@ -17,8 +17,8 @@ import 'native.dart';
 typedef R = Map<String, String>;
 
 const aylar = ['Tümü', 'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
-const navy = Color(0xFF1F2937);
-const amber = Color(0xFFE8A13A);
+const navy = Color(0xFF17181A);
+const amber = Color(0xFFF08A1C);
 const bg = Color(0xFFF4F5F7);
 const line = Color(0xFFE5E7EB);
 const gold = Color(0xFFF59E0B);
@@ -28,9 +28,9 @@ const red = Color(0xFFDC2626);
 const orange = Color(0xFFEA580C);
 const blue = Color(0xFF2563EB);
 const grey = Color(0xFF6B7280);
-const bgDark = Color(0xFF0F172A);
-const cardDark = Color(0xFF1F2937);
-const lineDark = Color(0xFF374151);
+const bgDark = Color(0xFF0C0C0E);
+const cardDark = Color(0xFF1B1B1E);
+const lineDark = Color(0xFF2E2E33);
 bool darkMode = false;
 Color get inkNavy => darkMode ? amber : navy;
 bool isDark(BuildContext c) => Theme.of(c).brightness == Brightness.dark;
@@ -641,6 +641,226 @@ class AyNotifier extends ValueNotifier<int> {
 
 final ayF = AyNotifier(0);
 
+// ============================ GÖRSEL / ANİMASYON YARDIMCILARI ============================
+class SoftTransitions extends PageTransitionsBuilder {
+  const SoftTransitions();
+  @override
+  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) {
+    final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(position: Tween<Offset>(begin: const Offset(0.05, 0), end: Offset.zero).animate(curved), child: child),
+    );
+  }
+}
+
+const softPages = PageTransitionsTheme(builders: <TargetPlatform, PageTransitionsBuilder>{
+  TargetPlatform.android: SoftTransitions(),
+  TargetPlatform.windows: SoftTransitions(),
+  TargetPlatform.linux: SoftTransitions(),
+  TargetPlatform.macOS: SoftTransitions(),
+});
+
+Widget fadeIn({required Widget child, int ms = 320, double dy = 14}) => TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: Duration(milliseconds: ms),
+      curve: Curves.easeOutCubic,
+      builder: (c, t, w) => Opacity(opacity: t, child: Transform.translate(offset: Offset(0, dy * (1 - t)), child: w)),
+      child: child,
+    );
+
+// Metindeki ilk sayıyı 0'dan gerçek değere sayarak gösterir (Türkçe biçim: 1.234,50 ₺).
+class AnimVal extends StatelessWidget {
+  final String text;
+  final TextStyle? style;
+  const AnimVal(this.text, {super.key, this.style});
+  static final _num = RegExp(r'-?\d[\d.]*(?:,\d+)?');
+  static final _ok = RegExp(r'^-?\d{1,3}(\.\d{3})*(,\d+)?$');
+  @override
+  Widget build(BuildContext context) {
+    final m = _num.firstMatch(text);
+    if (m == null || text.contains(':')) return Text(text, style: style);
+    final tok = m.group(0)!;
+    if (!_ok.hasMatch(tok)) return Text(text, style: style);
+    final dec = tok.contains(',') ? tok.split(',')[1].length : 0;
+    final v = double.tryParse(tok.replaceAll('.', '').replaceAll(',', '.'));
+    if (v == null) return Text(text, style: style);
+    final pre = text.substring(0, m.start), post = text.substring(m.end);
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: v),
+      duration: const Duration(milliseconds: 900),
+      curve: Curves.easeOutCubic,
+      builder: (c, x, _) {
+        final p = x.abs().toStringAsFixed(dec).split('.');
+        p[0] = p[0].replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (mm) => '.');
+        return Text('$pre${x < 0 ? '-' : ''}${p.join(',')}$post', style: style);
+      },
+    );
+  }
+}
+
+class EmptyState extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const EmptyState(this.text, {super.key, this.icon = Icons.inbox_outlined});
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(40),
+        child: Center(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: 1),
+            duration: const Duration(milliseconds: 700),
+            curve: Curves.elasticOut,
+            builder: (c, t, _) => Column(mainAxisSize: MainAxisSize.min, children: [
+              Transform.scale(
+                  scale: t.clamp(0.0, 1.3).toDouble(),
+                  child: Container(padding: const EdgeInsets.all(18), decoration: BoxDecoration(color: amber.withAlpha(30), shape: BoxShape.circle), child: Icon(icon, size: 40, color: amber))),
+              const SizedBox(height: 12),
+              Opacity(opacity: t.clamp(0.0, 1.0).toDouble(), child: Text(text, textAlign: TextAlign.center, style: const TextStyle(color: grey))),
+            ]),
+          ),
+        ),
+      );
+}
+
+IconData machineIcon(String name) {
+  final n = norm(name);
+  if (n.contains('kamyon') || n.contains('romork') || n == 'tir' || n.startsWith('tir ') || n.endsWith(' tir')) return Icons.local_shipping;
+  if (n.contains('mazda')) return Icons.directions_car;
+  if (n.contains('adblue')) return Icons.opacity;
+  return Icons.precision_manufacturing;
+}
+
+const donutPal = <Color>[Color(0xFFF08A1C), blue, green, Color(0xFF7C3AED), Color(0xFF0891B2), Color(0xFF9CA3AF)];
+
+class _DonutPainter extends CustomPainter {
+  final List<double> v;
+  final List<Color> c;
+  final double t;
+  final Color track;
+  _DonutPainter(this.v, this.c, this.t, this.track);
+  @override
+  void paint(Canvas canvas, Size s) {
+    const full = 6.283185307179586;
+    final tot = v.fold(0.0, (a, b) => a + b);
+    final w = s.shortestSide * 0.2;
+    final rect = Rect.fromLTWH(w / 2, w / 2, s.width - w, s.height - w);
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w;
+    p.color = track;
+    canvas.drawArc(rect, 0, full, false, p);
+    if (tot <= 0) return;
+    var a = -full / 4;
+    for (var i = 0; i < v.length; i++) {
+      final sw = v[i] / tot * full * t;
+      if (sw <= 0) continue;
+      p.color = c[i % c.length];
+      canvas.drawArc(rect, a, sw > 0.04 ? sw - 0.02 : sw, false, p);
+      a += sw;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DonutPainter o) => true;
+}
+
+class DonutBox extends StatelessWidget {
+  final String title, center, sub;
+  final List<String> labels;
+  final List<double> values;
+  final List<Color> colors;
+  const DonutBox({super.key, required this.title, required this.center, required this.sub, required this.labels, required this.values, required this.colors});
+  @override
+  Widget build(BuildContext context) => Box(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          Row(children: [
+            TweenAnimationBuilder<double>(
+              tween: Tween<double>(begin: 0, end: 1),
+              duration: const Duration(milliseconds: 1100),
+              curve: Curves.easeOutCubic,
+              builder: (c, t, _) => SizedBox(
+                width: 124,
+                height: 124,
+                child: Stack(alignment: Alignment.center, children: [
+                  CustomPaint(size: const Size.square(124), painter: _DonutPainter(values, colors, t, lineC(c))),
+                  SizedBox(
+                      width: 70,
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        FittedBox(fit: BoxFit.scaleDown, child: Text(center, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17))),
+                        Text(sub, style: const TextStyle(fontSize: 10, color: grey)),
+                      ])),
+                ]),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(children: [
+                for (var i = 0; i < labels.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Row(children: [
+                      Container(width: 10, height: 10, decoration: BoxDecoration(color: colors[i % colors.length], shape: BoxShape.circle)),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(labels[i], maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5))),
+                      Text(tl(values[i]), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                    ]),
+                  ),
+              ]),
+            ),
+          ]),
+        ]),
+      );
+}
+
+// Özet ekranının üstündeki marka bandı (logo + firma + tarih)
+Widget brandBand(BuildContext c, double kalan) {
+  final d = DateTime.now();
+  const gunler = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
+  final f = (S.ayar['firma'] ?? '').toString().trim();
+  final firma = f.isEmpty ? 'TALYA HAFRİYAT' : f;
+  final bugun = S.isler.where((r) => r['tarih'] == todayIso()).length;
+  Widget chip(IconData ic, String t) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        decoration: BoxDecoration(color: Colors.white.withAlpha(28), borderRadius: BorderRadius.circular(20)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(ic, size: 13, color: amber),
+          const SizedBox(width: 4),
+          Text(t, style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600)),
+        ]),
+      );
+  return fadeIn(
+    ms: 500,
+    child: Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF0C0C0E), Color(0xFF241608), Color(0xFF9A4F0B)]),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [BoxShadow(color: amber.withAlpha(60), blurRadius: 18, offset: const Offset(0, 6))],
+      ),
+      child: Row(children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Image.asset('assets/logo.png', width: 92, height: 92, fit: BoxFit.cover, errorBuilder: (a, b, e) => const SizedBox(width: 92, height: 92)),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(firma, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 19, letterSpacing: .8)),
+            const SizedBox(height: 2),
+            Text('${d.day} ${aylar[d.month]} ${d.year} · ${gunler[d.weekday - 1]}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            const SizedBox(height: 10),
+            Wrap(spacing: 6, runSpacing: 6, children: [chip(Icons.agriculture, 'Bugün $bugun iş'), chip(Icons.hourglass_bottom, 'Alacak ${tl(kalan)}')]),
+          ]),
+        ),
+      ]),
+    ),
+  );
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await S.load();
@@ -663,6 +883,7 @@ class App extends StatelessWidget {
             useMaterial3: true,
             colorScheme: ColorScheme.fromSeed(seedColor: amber, brightness: Brightness.light),
             scaffoldBackgroundColor: bg,
+            pageTransitionsTheme: softPages,
             appBarTheme: const AppBarTheme(
                 backgroundColor: navy, foregroundColor: Colors.white, elevation: 0, titleTextStyle: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white)),
             navigationBarTheme: NavigationBarThemeData(
@@ -672,6 +893,7 @@ class App extends StatelessWidget {
             useMaterial3: true,
             colorScheme: ColorScheme.fromSeed(seedColor: amber, brightness: Brightness.dark),
             scaffoldBackgroundColor: bgDark,
+            pageTransitionsTheme: softPages,
             appBarTheme: const AppBarTheme(
                 backgroundColor: navy, foregroundColor: Colors.white, elevation: 0, titleTextStyle: TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white)),
           ),
@@ -800,10 +1022,10 @@ class _HomeState extends State<Home> {
                         child: SizedBox(
                           width: itemW,
                           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                            Badge(isLabelVisible: cnt > 0, label: Text('$cnt'), child: Icon(on ? it[1] as IconData : it[0] as IconData, color: on ? inkNavy : grey)),
+                            Badge(isLabelVisible: cnt > 0, label: Text('$cnt'), child: AnimatedScale(scale: on ? 1.18 : 1.0, duration: const Duration(milliseconds: 220), curve: Curves.easeOutBack, child: Icon(on ? it[1] as IconData : it[0] as IconData, color: on ? inkNavy : grey))),
                             const SizedBox(height: 3),
-                            Text(it[2] as String, style: TextStyle(fontSize: 10.5, fontWeight: on ? FontWeight.w700 : FontWeight.w500, color: on ? inkNavy : grey)),
-                            if (on) Container(margin: const EdgeInsets.only(top: 3), height: 3, width: 22, decoration: BoxDecoration(color: amber, borderRadius: BorderRadius.circular(2))),
+                            AnimatedDefaultTextStyle(duration: const Duration(milliseconds: 200), style: TextStyle(fontSize: 10.5, fontWeight: on ? FontWeight.w700 : FontWeight.w500, color: on ? inkNavy : grey), child: Text(it[2] as String)),
+                            AnimatedContainer(duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic, margin: const EdgeInsets.only(top: 3), height: 3, width: on ? 22 : 0, decoration: BoxDecoration(color: amber, borderRadius: BorderRadius.circular(2))),
                           ]),
                         ),
                       );
@@ -830,12 +1052,31 @@ class Box extends StatelessWidget {
   Widget build(BuildContext context) {
     final d = isDark(context);
     final fill = color == null ? (d ? cardDark : Colors.white) : (d ? Color.alphaBlend(color!.withAlpha(40), cardDark) : color!);
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottom),
-      child: Material(
-        color: fill,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: border ?? (d ? lineDark : line), width: border == null ? 1 : 1.6)),
-        child: InkWell(borderRadius: BorderRadius.circular(16), onTap: onTap, child: Padding(padding: pad, child: child)),
+    return fadeIn(
+      ms: 300,
+      dy: 12,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: bottom),
+        child: Material(
+          color: fill,
+          elevation: d ? 0 : 1.5,
+          shadowColor: Colors.black45,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: border ?? (d ? lineDark : line), width: border == null ? 1 : 1.6)),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: onTap,
+            child: Stack(fit: StackFit.passthrough, children: [
+              Padding(padding: pad, child: child),
+              if (border != null)
+                Positioned(
+                  left: 0,
+                  top: 10,
+                  bottom: 10,
+                  child: Container(width: 4, decoration: BoxDecoration(color: border, borderRadius: const BorderRadius.horizontal(right: Radius.circular(4)))),
+                ),
+            ]),
+          ),
+        ),
       ),
     );
   }
@@ -886,7 +1127,7 @@ class StatCard extends StatelessWidget {
             Expanded(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: grey, fontSize: 12))),
           ]),
           const SizedBox(height: 6),
-          FittedBox(fit: BoxFit.scaleDown, child: Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: color))),
+          FittedBox(fit: BoxFit.scaleDown, child: AnimVal(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: color))),
         ]),
       );
 }
@@ -2009,7 +2250,7 @@ class _GVState extends State<GroupView> {
                   if (groups.isEmpty) const Padding(padding: EdgeInsets.all(40), child: Center(child: Text('Kayıt bulunamadı'))),
                   for (final g in groups) cfg.card(c, g),
                 ] else ...[
-                  if (sg == null) const Padding(padding: EdgeInsets.all(40), child: Center(child: Text('Bu dönemde kayıt yok'))),
+                  if (sg == null) const EmptyState('Bu dönemde kayıt yok'),
                   if (sg != null) ...[cfg.summary(sg.l), ...detailRows(c, cfg, sg.l)],
                 ],
               ]),
@@ -2034,7 +2275,7 @@ class GroupDetailPage extends StatelessWidget {
           body: ListView(padding: const EdgeInsets.fromLTRB(12, 10, 12, 90), children: [
             cfg.summary(l),
             const SizedBox(height: 4),
-            if (l.isEmpty) const Padding(padding: EdgeInsets.all(40), child: Center(child: Text('Bu dönemde kayıt yok'))),
+            if (l.isEmpty) const EmptyState('Bu dönemde kayıt yok'),
             ...detailRows(c, cfg, l),
           ]),
           floatingActionButton: FloatingActionButton(onPressed: () => cfg.onAdd(c, keyName), child: const Icon(Icons.add)),
@@ -2671,7 +2912,7 @@ class MakinaTab extends StatelessWidget {
             const AyDrop(),
           ]),
           body: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 90), children: [
-            if (l.isEmpty) const Padding(padding: EdgeInsets.all(40), child: Center(child: Text('Henüz makina yok. Sağ alttaki + ile ekleyin.', style: TextStyle(color: grey)))),
+            if (l.isEmpty) const EmptyState('Henüz makina yok. Sağ alttaki + ile ekleyin.', icon: Icons.precision_manufacturing),
             for (final s in l)
               Box(
                 onTap: () => push(c, MakinaDetay(s.name)),
@@ -2835,7 +3076,11 @@ class OzetTab extends StatelessWidget {
     final b = List.generate(12, (i) => sum(S.isler.where((r) => mon(r) == i + 1 && (r['tarih'] ?? '').startsWith(yy)), borc));
     final g = List.generate(12, (i) => sum(S.giderler.where((r) => mon(r) == i + 1 && (r['tarih'] ?? '').startsWith(yy)), (r) => toD(r['tutar'])));
     final mx = [...b, ...g].fold(0.0, (a, v) => v > a ? v : a);
-    Widget bar(double v, Color c) => Container(width: 8, height: mx == 0 ? 0 : 100 * v / mx, decoration: BoxDecoration(color: c, borderRadius: const BorderRadius.vertical(top: Radius.circular(3))));
+    Widget bar(double v, Color c) => TweenAnimationBuilder<double>(
+        tween: Tween<double>(begin: 0, end: mx == 0 ? 0.0 : 100 * v / mx),
+        duration: const Duration(milliseconds: 800),
+        curve: Curves.easeOutCubic,
+        builder: (ctx, h, _) => Container(width: 8, height: h, decoration: BoxDecoration(color: c, borderRadius: const BorderRadius.vertical(top: Radius.circular(3)))));
     return Box(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -2883,7 +3128,11 @@ class OzetTab extends StatelessWidget {
                 const SizedBox(height: 3),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(3),
-                  child: LinearProgressIndicator(value: mx == 0 ? 0.0 : (map[k] ?? 0.0) / mx, minHeight: 5, color: green, backgroundColor: const Color(0xFFE8ECEF)),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween<double>(begin: 0, end: mx == 0 ? 0.0 : (map[k] ?? 0.0) / mx),
+                    duration: const Duration(milliseconds: 800),
+                    curve: Curves.easeOutCubic,
+                    builder: (ctx, x, _) => LinearProgressIndicator(value: x, minHeight: 5, color: green, backgroundColor: const Color(0xFFE8ECEF))),
                 ),
               ]),
             ),
@@ -2952,6 +3201,18 @@ class OzetTab extends StatelessWidget {
         final net = borcT - kdvT - gider, kasa = alinan - gider;
         final ms = S.makinaStat(m).where((s) => s.active).toList();
         final borclu = (S.cust.values.where((s) => s.kalan > 0.5).toList()..sort((a, b) => b.kalan.compareTo(a.kalan))).take(5).toList();
+        final kalemMap = <String, double>{};
+        for (final r in S.byMonth(S.giderler, m)) {
+          final k = (r['kalem'] ?? '').trim().isEmpty ? 'Diğer' : (r['kalem'] ?? '').trim();
+          kalemMap[k] = (kalemMap[k] ?? 0) + toD(r['tutar']);
+        }
+        final kalemSrt = kalemMap.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+        final dgLabels = <String>[for (final e in kalemSrt.take(5)) e.key];
+        final dgVals = <double>[for (final e in kalemSrt.take(5)) e.value];
+        if (kalemSrt.length > 5) {
+          dgLabels.add('Diğer');
+          dgVals.add(kalemSrt.skip(5).fold(0.0, (a, e) => a + e.value));
+        }
         return Scaffold(
           appBar: AppBar(title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('Özet ve Analiz'), Text('Sürüm 15 · 2.4.0+14 · ${Nat.ad}', style: const TextStyle(fontSize: 10.5, color: Colors.white70, fontWeight: FontWeight.w400))]), actions: [
             const AyDrop(),
@@ -2969,6 +3230,7 @@ class OzetTab extends StatelessWidget {
             ),
           ]),
           body: ListView(padding: const EdgeInsets.all(12), children: [
+            brandBand(c, kalanAll),
             bakimBanner(),
             alacakBanner(),
             uyariBannerlari(),
@@ -2987,6 +3249,15 @@ class OzetTab extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
+            if (borcT > 0)
+              DonutBox(
+                  title: 'Tahsilat durumu (${aylar[m]})',
+                  center: '%${(alinan / borcT * 100).round()}',
+                  sub: 'tahsil edildi',
+                  labels: const ['Alınan', 'Kalan'],
+                  values: [alinan, (borcT - alinan) < 0 ? 0.0 : (borcT - alinan)],
+                  colors: const [green, red]),
+            if (gider > 0) DonutBox(title: 'Gider dağılımı (${aylar[m]})', center: tl(gider), sub: 'toplam', labels: dgLabels, values: dgVals, colors: donutPal),
             Box(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Row(children: [Icon(Icons.local_gas_station, size: 18, color: orange), SizedBox(width: 6), Text('Mazot', style: TextStyle(fontWeight: FontWeight.w700))]),
@@ -3239,7 +3510,7 @@ class MAvatar extends StatelessWidget {
     if (p != null && File(fp(p)).existsSync()) {
       return Container(padding: const EdgeInsets.all(2), decoration: BoxDecoration(shape: BoxShape.circle, color: col), child: CircleAvatar(radius: 20, backgroundImage: FileImage(File(fp(p)))));
     }
-    return CircleAvatar(radius: 22, backgroundColor: col.withAlpha(45), child: Icon(Icons.precision_manufacturing, color: col, size: 22));
+    return CircleAvatar(radius: 22, backgroundColor: col.withAlpha(45), child: Icon(machineIcon(name), color: col, size: 22));
   }
 }
 
