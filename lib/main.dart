@@ -255,11 +255,19 @@ class Store extends ChangeNotifier {
       final k = '${norm(r['makina'] ?? '')}|${t.substring(0, 7)}';
       bak[k] = (bak[k] ?? 0) + toD(r['tutar']);
     }
+    for (final r in giderler) {
+      final km = norm(r['kmak'] ?? '');
+      final t = r['tarih'] ?? '';
+      if (km.isEmpty || yakitOde(r) || t.length < 7) continue;
+      final k = '$km|${t.substring(0, 7)}';
+      bak[k] = (bak[k] ?? 0) + toD(r['tutar']);
+    }
     if (ayar['genel_gider'] != '0') {
       final dh = karDahil;
       for (final r in giderler) {
         final t = r['tarih'] ?? '';
         if (yakitOde(r) || t.length < 7) continue;
+        if (norm(r['kmak'] ?? '').isNotEmpty) continue;
         if (dh != null && !dh.contains(norm(r['kalem'] ?? ''))) continue;
         gen[t.substring(0, 7)] = (gen[t.substring(0, 7)] ?? 0) + toD(r['tutar']);
       }
@@ -1535,6 +1543,7 @@ List<Fld> giderFl() => [
       const Fld('tarih', 'Tarih', 'd'),
       const Fld('tutar', 'Tutar (₺)', 'n'),
       const Fld('mz', 'Bu gider mazot ödemesi mi?', 's', ['0=Hayır', '1=Evet (mazot borcumdan düşer)']),
+      Fld('kmak', 'Karlılıkta bu makinanın gideri (ops.: lastik, tamir vb.)', 'p', S.makinalar),
       const Fld('aciklama', 'Açıklama', 'm'),
     ];
 List<Fld> mazotFl() => [
@@ -4350,7 +4359,7 @@ Widget profitBox(JobProfit? p) {
     child: Column(children: [
       row('İş tutarı', p.gelir),
       row('Yakıt payı', p.yakit, minus: true),
-      row('Bakım payı', p.bakim, minus: true),
+      row('Bakım / makina gideri payı', p.bakim, minus: true),
       row('Genel gider payı', p.genel, minus: true),
       const Divider(),
       row('NET KAZANÇ', p.net, bold: true, col: signC(p.net)),
@@ -4430,6 +4439,7 @@ Future<void> karKalemSec(BuildContext c) async {
   final tot = <String, double>{}, cnt = <String, int>{}, nm = <String, String>{};
   for (final r in S.giderler) {
     if (yakitOde(r)) continue; // yakıt ödemeleri zaten mazot kayıtlarından hesaplanıyor
+    if ((r['kmak'] ?? '').trim().isNotEmpty) continue; // makinaya atananlar doğrudan o makinadan düşer
     final k = norm(r['kalem'] ?? '');
     final raw = (r['kalem'] ?? '').trim();
     tot[k] = (tot[k] ?? 0) + toD(r['tutar']);
@@ -4580,7 +4590,7 @@ class _KarState extends State<KarlilikPage> {
                 const SizedBox(height: 6),
                 Wrap(spacing: 8, children: [Pill('Marj %${tot.marj.toStringAsFixed(1)}', signC(tot.net) == Colors.black87 ? grey : signC(tot.net)), Pill('${jobs.length} iş', blue), if (zarar > 0) Pill('$zarar iş zararda', red)]),
                 const Divider(height: 22),
-                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [two(tl(tot.gelir), 'İş tutarı'), two(tl(tot.yakit), '– Yakıt'), two(tl(tot.bakim), '– Bakım'), two(tl(tot.genel), '– Genel gider')]),
+                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [two(tl(tot.gelir), 'İş tutarı'), two(tl(tot.yakit), '– Yakıt'), two(tl(tot.bakim), '– Bakım/makina'), two(tl(tot.genel), '– Genel gider')]),
               ]),
             ),
             SwitchListTile(
@@ -4594,10 +4604,35 @@ class _KarState extends State<KarlilikPage> {
               },
             ),
             Builder(builder: (cc) {
+              final atanan = S.giderler.where((r) => !yakitOde(r) && (r['kmak'] ?? '').trim().isNotEmpty).toList();
+              if (atanan.isEmpty) return const SizedBox();
+              final byMak = <String, double>{};
+              for (final r in atanan) {
+                final k = (r['kmak'] ?? '').trim();
+                byMak[k] = (byMak[k] ?? 0) + toD(r['tutar']);
+              }
+              return Box(
+                color: goldBg,
+                pad: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                bottom: 8,
+                child: Row(children: [
+                  const Icon(Icons.precision_manufacturing, color: amber),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Makinaya atanan giderler: ${tl(sum(atanan, (r) => toD(r['tutar'])))}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text([for (final e in byMak.entries) '${e.key} ${tl(e.value)}'].join(' · '), style: const TextStyle(fontSize: 12, color: grey)),
+                      const Text('Bu tutarlar, o makinanın aynı aydaki işlerine paylaştırılır. Makinanın o ay işi yoksa hesaba girmez.', style: TextStyle(fontSize: 11, color: grey)),
+                    ]),
+                  ),
+                ]),
+              );
+            }),
+            Builder(builder: (cc) {
               final dh = S.karDahil;
               final acik = S.ayar['genel_gider'] != '0';
-              final disarda = dh == null ? 0.0 : sum(S.giderler.where((r) => !yakitOde(r) && !dh.contains(norm(r['kalem'] ?? ''))), (r) => toD(r['tutar']));
-              final adet = dh == null ? 0 : S.giderler.where((r) => !yakitOde(r)).map((r) => norm(r['kalem'] ?? '')).toSet().where(dh.contains).length;
+              final disarda = dh == null ? 0.0 : sum(S.giderler.where((r) => !yakitOde(r) && (r['kmak'] ?? '').trim().isEmpty && !dh.contains(norm(r['kalem'] ?? ''))), (r) => toD(r['tutar']));
+              final adet = dh == null ? 0 : S.giderler.where((r) => !yakitOde(r) && (r['kmak'] ?? '').trim().isEmpty).map((r) => norm(r['kalem'] ?? '')).toSet().where(dh.contains).length;
               return Box(
                 pad: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 bottom: 8,
@@ -4644,7 +4679,7 @@ class _KarState extends State<KarlilikPage> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(t, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
               Text(sub, style: const TextStyle(fontSize: 12, color: grey)),
-              Text('Tutar ${tl(p.gelir)} · yakıt ${tl(p.yakit)} · bakım ${tl(p.bakim)} · genel ${tl(p.genel)}', style: const TextStyle(fontSize: 11, color: grey)),
+              Text('Tutar ${tl(p.gelir)} · yakıt ${tl(p.yakit)} · bakım/makina ${tl(p.bakim)} · genel ${tl(p.genel)}', style: const TextStyle(fontSize: 11, color: grey)),
             ]),
           ),
           two(tl(p.net), '%${p.marj.toStringAsFixed(0)}', ac: signC(p.net), bc: signC(p.net)),
@@ -4662,7 +4697,7 @@ class _KarState extends State<KarlilikPage> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
               Text('${a.n} iş · tutar ${tl(a.gelir)}', style: const TextStyle(fontSize: 12, color: grey)),
-              Text('yakıt ${tl(a.yakit)} · bakım ${tl(a.bakim)} · genel ${tl(a.genel)}', style: const TextStyle(fontSize: 11, color: grey)),
+              Text('yakıt ${tl(a.yakit)} · bakım/makina ${tl(a.bakim)} · genel ${tl(a.genel)}', style: const TextStyle(fontSize: 11, color: grey)),
             ]),
           ),
           two(tl(a.net), '%${a.marj.toStringAsFixed(0)}', ac: signC(a.net), bc: signC(a.net)),
