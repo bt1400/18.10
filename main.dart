@@ -1743,23 +1743,27 @@ List<pw.Widget> _pdfBlock(Rep r, {pw.ImageProvider? logo, bool dark = false, pw.
     w[i] = pw.FlexColumnWidth(m.clamp(4, 26).toDouble());
   }
   final right = [for (var i = 0; i < n; i++) r.rows.isNotEmpty && r.rows.first[i] is num];
-  pw.Widget cell(String t, int i, {bool bold = false}) => pw.Padding(
-        padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+  final pOrange = PdfColor.fromHex('#F08A1C');
+  final pRed = PdfColor.fromHex('#B91C1C');
+  PdfColor? negRed(Object v) => (v is num && v < 0) ? pRed : null;
+  pw.Widget cell(String t, int i, {bool bold = false, PdfColor? color}) => pw.Padding(
+        padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3.5),
         child: pw.Align(
             alignment: right[i] ? pw.Alignment.centerRight : pw.Alignment.centerLeft,
-            child: pw.Text(t, style: pw.TextStyle(fontSize: 8.5, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal))),
+            child: pw.Text(t, style: pw.TextStyle(fontSize: 8.5, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal, color: color))),
       );
   return [
     pw.Container(
       width: double.infinity,
       padding: const pw.EdgeInsets.all(10),
-      decoration: pw.BoxDecoration(color: PdfColor.fromHex('#1F2937'), borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6))),
+      decoration: pw.BoxDecoration(color: PdfColor.fromHex('#17181A'), border: pw.Border(bottom: pw.BorderSide(color: pOrange, width: 3))),
       child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
         pw.Expanded(
           child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
             pw.Text(r.title, style: pw.TextStyle(color: PdfColors.white, fontSize: 15, fontWeight: pw.FontWeight.bold)),
-            if (r.sub.isNotEmpty) pw.Text(r.sub, style: const pw.TextStyle(color: PdfColors.grey300, fontSize: 9)),
+            if (r.sub.isNotEmpty) pw.Text(r.sub, style: pw.TextStyle(color: PdfColor.fromHex('#FDBA74'), fontSize: 9)),
             if (firm.isNotEmpty) pw.Text(firm, style: const pw.TextStyle(color: PdfColors.grey400, fontSize: 8)),
+            if (r.rows.isNotEmpty) pw.Text('${r.rows.length} kayıt', style: pw.TextStyle(color: pOrange, fontSize: 8, fontWeight: pw.FontWeight.bold)),
           ]),
         ),
         if (logo != null)
@@ -1773,18 +1777,18 @@ List<pw.Widget> _pdfBlock(Rep r, {pw.ImageProvider? logo, bool dark = false, pw.
     pw.SizedBox(height: 8),
     if (photo != null) pw.Container(height: 130, alignment: pw.Alignment.center, margin: const pw.EdgeInsets.only(bottom: 8), child: pw.Image(photo, fit: pw.BoxFit.contain)),
     pw.Table(
-      border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
+      border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.3),
       columnWidths: w,
       children: [
-        pw.TableRow(repeat: true, decoration: pw.BoxDecoration(color: PdfColor.fromHex('#E5E7EB')), children: [for (var i = 0; i < n; i++) cell(r.head[i], i, bold: true)]),
+        pw.TableRow(repeat: true, decoration: pw.BoxDecoration(color: PdfColor.fromHex('#2B2C30')), children: [for (var i = 0; i < n; i++) cell(r.head[i], i, bold: true, color: PdfColors.white)]),
         for (var k = 0; k < r.rows.length; k++)
           pw.TableRow(
-              decoration: k.isOdd ? pw.BoxDecoration(color: PdfColor.fromHex('#F9FAFB')) : null,
-              children: [for (var i = 0; i < n; i++) cell(cellText(r.rows[k][i], i, r, pdf: true), i)]),
+              decoration: k.isOdd ? pw.BoxDecoration(color: PdfColor.fromHex('#FFF7ED')) : null,
+              children: [for (var i = 0; i < n; i++) cell(cellText(r.rows[k][i], i, r, pdf: true), i, color: negRed(r.rows[k][i]))]),
         if (r.foot.isNotEmpty)
           pw.TableRow(
-              decoration: pw.BoxDecoration(color: PdfColor.fromHex('#FDE9C4')),
-              children: [for (var i = 0; i < n; i++) cell(cellText(r.foot[i], i, r, pdf: true), i, bold: true)]),
+              decoration: pw.BoxDecoration(color: PdfColor.fromHex('#FFD9A0')),
+              children: [for (var i = 0; i < n; i++) cell(cellText(r.foot[i], i, r, pdf: true), i, bold: true, color: negRed(r.foot[i]))]),
       ],
     ),
     pw.SizedBox(height: 16),
@@ -1808,10 +1812,14 @@ Future<List<int>> toPdf(Rep r) async {
       theme: pw.ThemeData.withFont(base: reg, bold: bold),
       buildBackground: wmImg != null ? (ctx) => pw.FullPage(ignoreMargins: true, child: pw.Center(child: pw.Image(wmImg!, width: 380))) : null,
     ),
-    footer: (ctx) => pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-      pw.Text(firm.isEmpty ? 'İş Takip · ${dshow(todayIso())}' : '$firm · ${dshow(todayIso())}', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600)),
-      pw.Text('Sayfa ${ctx.pageNumber}/${ctx.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600)),
-    ]),
+    footer: (ctx) => pw.Container(
+      padding: const pw.EdgeInsets.only(top: 4),
+      decoration: pw.BoxDecoration(border: pw.Border(top: pw.BorderSide(color: PdfColor.fromHex('#F08A1C'), width: 0.8))),
+      child: pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+        pw.Text(firm.isEmpty ? 'İş Takip · ${dshow(todayIso())}' : '$firm · ${dshow(todayIso())}', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600)),
+        pw.Text('Sayfa ${ctx.pageNumber}/${ctx.pagesCount}', style: pw.TextStyle(fontSize: 8, color: PdfColor.fromHex('#F08A1C'), fontWeight: pw.FontWeight.bold)),
+      ]),
+    ),
     build: (ctx) => [..._pdfBlock(r, logo: logo, dark: lp?.dark ?? false, photo: photo, firm: firm), for (final e in r.extra) ..._pdfBlock(e, logo: logo, dark: lp?.dark ?? false)],
   ));
   return doc.save();
