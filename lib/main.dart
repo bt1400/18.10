@@ -840,6 +840,130 @@ class DonutBox extends StatelessWidget {
   }
 }
 
+// ============================ IŞIK EFEKTLERİ ============================
+// Işıklı, dönen çerçeve (Özet ekranındaki marka bandında kullanılır)
+class GlowFrame extends StatefulWidget {
+  final Widget child;
+  final double radius;
+  const GlowFrame({super.key, required this.child, this.radius = 16});
+  @override
+  State<GlowFrame> createState() => _GlowFrameState();
+}
+
+class _GlowFrameState extends State<GlowFrame> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 6))..repeat();
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (S.ayar['isik'] == '0' || MediaQuery.disableAnimationsOf(context)) return widget.child;
+    return CustomPaint(foregroundPainter: _GlowPainter(_c, widget.radius), child: widget.child);
+  }
+}
+
+class _GlowPainter extends CustomPainter {
+  final Animation<double> a;
+  final double r;
+  _GlowPainter(this.a, this.r) : super(repaint: a);
+  @override
+  void paint(Canvas canvas, Size s) {
+    final rect = Offset.zero & s;
+    final rr = RRect.fromRectAndRadius(rect.deflate(1), Radius.circular(r));
+    final sh = SweepGradient(
+      colors: const [Color(0x00F08A1C), Color(0xFFFFD08A), Color(0xFFF08A1C), Color(0x00F08A1C), Color(0x00F08A1C), Color(0xFFFFD08A), Color(0xFFF08A1C), Color(0x00F08A1C), Color(0x00F08A1C)],
+      stops: const [0.0, 0.08, 0.2, 0.32, 0.5, 0.58, 0.7, 0.82, 1.0],
+      transform: GradientRotation(a.value * 6.283185307179586),
+    ).createShader(rect);
+    canvas.drawRRect(
+        rr,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = const Color(0x22FFFFFF));
+    canvas.drawRRect(
+        rr,
+        Paint()
+          ..shader = sh
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 7
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9));
+    canvas.drawRRect(
+        rr,
+        Paint()
+          ..shader = sh
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2);
+  }
+
+  @override
+  bool shouldRepaint(covariant _GlowPainter o) => o.r != r;
+}
+
+// Ekranın sol ve sağ kenarında yukarı-aşağı kayan parlak ışık (tüm uygulamanın üstünde, dokunmayı engellemez)
+class EdgeGlow extends StatefulWidget {
+  const EdgeGlow({super.key});
+  @override
+  State<EdgeGlow> createState() => _EdgeGlowState();
+}
+
+class _EdgeGlowState extends State<EdgeGlow> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 7))..repeat();
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(child: CustomPaint(painter: _EdgePainter(_c), size: Size.infinite));
+}
+
+class _EdgePainter extends CustomPainter {
+  final Animation<double> a;
+  _EdgePainter(this.a) : super(repaint: a);
+  static const _orange = Color(0xFFF08A1C);
+  static const _hot = Color(0xFFFFD08A);
+
+  Shader _v(Rect r) => LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [_orange.withAlpha(0), _hot, _orange.withAlpha(0)]).createShader(r);
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final t = a.value;
+    final tri = 1 - (2 * ((t * 2) % 1) - 1).abs(); // 0..1..0 nefes alma
+    final seg = s.height * .35;
+    for (final left in [true, false]) {
+      // yumuşak kenar ışığı
+      final soft = Rect.fromLTWH(left ? 0 : s.width - 16, 0, 16, s.height);
+      canvas.drawRect(
+          soft,
+          Paint()
+            ..shader = LinearGradient(
+              begin: left ? Alignment.centerLeft : Alignment.centerRight,
+              end: left ? Alignment.centerRight : Alignment.centerLeft,
+              colors: [_orange.withAlpha((26 + 26 * tri).round()), _orange.withAlpha(0)],
+            ).createShader(soft));
+      // kayan parlak parça (sol: yukarıdan aşağı, sağ: aşağıdan yukarı)
+      final ph = left ? t : 1 - ((t + .5) % 1);
+      final y = -seg + ph * (s.height + seg);
+      final glow = Rect.fromLTWH(left ? 0 : s.width - 10, y, 10, seg);
+      final line = Rect.fromLTWH(left ? 0 : s.width - 3, y, 3, seg);
+      canvas.drawRect(
+          glow,
+          Paint()
+            ..shader = _v(glow)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6));
+      canvas.drawRect(line, Paint()..shader = _v(line));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _EdgePainter o) => false;
+}
+
 // Özet ekranının üstündeki marka bandı (logo + firma + tarih)
 Widget brandBand(BuildContext c, double kalan) {
   final d = DateTime.now();
@@ -858,8 +982,11 @@ Widget brandBand(BuildContext c, double kalan) {
       );
   return fadeIn(
     ms: 500,
-    child: Container(
-      margin: const EdgeInsets.only(bottom: 12),
+    child: Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: GlowFrame(
+        radius: 20,
+        child: Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF0C0C0E), Color(0xFF241608), Color(0xFF9A4F0B)]),
@@ -882,6 +1009,8 @@ Widget brandBand(BuildContext c, double kalan) {
           ]),
         ),
       ]),
+    ),
+      ),
     ),
   );
 }
@@ -924,12 +1053,17 @@ class App extends StatelessWidget {
           ),
           builder: (context, child) {
             darkMode = Theme.of(context).brightness == Brightness.dark;
-            return LockGate(
+            final inner = LockGate(
                 child: LayoutBuilder(builder: (c, cons) {
               final w = S.ayar['pencere'] == 'dar' ? 560.0 : (S.ayar['pencere'] == 'orta' ? 1000.0 : 0.0);
               if (cons.maxWidth <= 760 || w == 0 || cons.maxWidth <= w) return child ?? const SizedBox();
               return Container(color: const Color(0xFFD1D5DB), child: Align(alignment: Alignment.topCenter, child: SizedBox(width: w, height: double.infinity, child: child ?? const SizedBox())));
             }));
+            final isik = S.ayar['isik'] != '0' && !MediaQuery.disableAnimationsOf(context);
+            return Stack(alignment: Alignment.topLeft, children: [
+              Positioned.fill(child: inner),
+              if (isik) const Positioned.fill(child: IgnorePointer(child: EdgeGlow())),
+            ]);
           },
           home: const Home(),
         ),
@@ -3804,6 +3938,17 @@ class _AyarState extends State<AyarPage> {
         ),
         const SizedBox(height: 8),
         TextField(controller: pin, keyboardType: TextInputType.number, obscureText: true, maxLength: 6, decoration: const InputDecoration(labelText: 'Uygulama kilidi PIN (4-6 rakam, boş = kilit yok)', helperText: 'PIN kayıt edilince bir kurtarma kodu verilir', border: OutlineInputBorder())),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Işık efektleri'),
+          subtitle: const Text('Ekranın iki yanında hareketli parlak ışık ve Özet ekranındaki ışıklı çerçeve. Pil tasarrufu için kapatılabilir.', style: TextStyle(fontSize: 12)),
+          value: S.ayar['isik'] != '0',
+          onChanged: (v) {
+            S.ayar['isik'] = v ? '1' : '0';
+            S.commit();
+            setState(() {});
+          },
+        ),
         SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Logoyu PDF arka planına silik (filigran) koy'), value: filigran, onChanged: (v) => setState(() => filigran = v)),
         const SizedBox(height: 8),
         FilledButton(
