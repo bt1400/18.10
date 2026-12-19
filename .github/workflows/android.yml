@@ -16,6 +16,7 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.35.x'
           channel: stable
           cache: true
 
@@ -64,8 +65,13 @@ jobs:
             echo "Derleme basarili: $1"
             exit 0
           fi
-          ERR=$(grep -E "Error|error:|FAILURE|What went wrong|Could not|Exception|Because|Failed|not found|No such file" "$LOG" | head -8 | tr '\n' ' ' | cut -c1-700)
-          echo "::error title=Derleme hatasi ($1)::$ERR"
+          VER="$(flutter --version 2>/dev/null | head -2 | tr '\n' ' ')"
+          GW="$(grep -h distributionUrl build_apk/android/gradle/wrapper/gradle-wrapper.properties 2>/dev/null | sed 's/.*gradle-//')"
+          PL="$(grep -hE 'com.android.application|org.jetbrains.kotlin.android' build_apk/android/settings.gradle* 2>/dev/null | tr -s ' ' | tr '\n' ' ')"
+          echo "::notice title=Surumler ($1)::$VER | gradle: $GW | $PL"
+          grep -nE "Execution failed for task|What went wrong|Caused by|^e: |error:|Could not|Where:|Script '|Stack:" "$LOG" | head -9 | while IFS= read -r L; do
+            echo "::error title=Hata ($1)::$(echo "$L" | cut -c1-380 | tr -d '\r%')"
+          done
           {
             echo "### Hata ($1): son satirlar"
             echo '```'
