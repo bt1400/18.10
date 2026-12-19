@@ -43,6 +43,8 @@ jobs:
           rm -rf build_apk
           flutter create --platforms=android --org com.benim --project-name dosya_programi build_apk
           cp "$1" build_apk/pubspec.yaml
+          # image 4.11.0 ile archive 4.0.9 uyumsuz: image paketini onceki surume sabitle
+          printf '\ndependency_overrides:\n  image: 4.5.4\n' >> build_apk/pubspec.yaml
           rm -rf build_apk/lib build_apk/assets
           cp -r lib build_apk/lib
           rm -f build_apk/lib/main.dart.bak
