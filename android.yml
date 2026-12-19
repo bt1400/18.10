@@ -1,0 +1,131 @@
+name: Android APK Olustur
+
+on:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Hazirlik (yardimci dosyalar)
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/patch_extra.py" <<'PY'
+          import os, sys
+          d = sys.argv[1]
+          mp = os.path.join(d, 'android', 'app', 'src', 'main', 'AndroidManifest.xml')
+          m = open(mp, encoding='utf-8').read()
+          if 'android.permission.INTERNET' not in m:
+              m = m.replace('<application', '    <uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
+          m = m.replace('android:label="dosya_programi"', 'android:label="Is Takip"')
+          open(mp, 'w', encoding='utf-8').write(m)
+          print('ek ayarlar tamam')
+          PY
+          cat > "$RUNNER_TEMP/build_core.sh" <<'SH'
+          #!/bin/bash
+          # kullanim: build_core.sh <pubspec> <native.dart yolu veya -> <1: tam | 0: temel>
+          set -ex
+          cd "$GITHUB_WORKSPACE"
+          flutter --version
+          rm -rf build_apk
+          flutter create --platforms=android --org com.benim --project-name dosya_programi build_apk
+          cp "$1" build_apk/pubspec.yaml
+          rm -rf build_apk/lib build_apk/assets
+          cp -r lib build_apk/lib
+          rm -f build_apk/lib/main.dart.bak
+          if [ "$2" != "-" ]; then cp "$2" build_apk/lib/native.dart; fi
+          cp -r assets build_apk/assets
+          if [ "$3" = "1" ]; then python3 tools/patch_android.py build_apk; fi
+          python3 "$RUNNER_TEMP/patch_extra.py" build_apk
+          if [ -d android_icons ]; then cp -r android_icons/* build_apk/android/app/src/main/res/; fi
+          mkdir -p "$HOME/.android"
+          if [ -f signing/debug.keystore ]; then cp signing/debug.keystore "$HOME/.android/debug.keystore"; fi
+          cd build_apk
+          flutter pub get
+          flutter build apk --release
+          SH
+          cat > "$RUNNER_TEMP/run_build.sh" <<'SH'
+          #!/bin/bash
+          # kullanim: run_build.sh <etiket> <pubspec> <native> <1|0>
+          LOG="$RUNNER_TEMP/build_$1.log"
+          if bash "$RUNNER_TEMP/build_core.sh" "$2" "$3" "$4" > "$LOG" 2>&1; then
+            echo "Derleme basarili: $1"
+            exit 0
+          fi
+          ERR=$(grep -E "Error|error:|FAILURE|What went wrong|Could not|Exception|Because|Failed|not found|No such file" "$LOG" | head -8 | tr '\n' ' ' | cut -c1-700)
+          echo "::error title=Derleme hatasi ($1)::$ERR"
+          {
+            echo "### Hata ($1): son satirlar"
+            echo '```'
+            tail -n 45 "$LOG"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p hata_gunlukleri
+          cp "$LOG" hata_gunlukleri/
+          exit 1
+          SH
+          chmod +x "$RUNNER_TEMP"/*.sh
+
+      - name: 1) Tam surum (bildirim + parmak izi + konum + dosya + YAZDIRMA)
+        id: full
+        continue-on-error: true
+        shell: bash
+        run: bash "$RUNNER_TEMP/run_build.sh" tam pubspec_full.yaml native_full/native.dart 1
+
+      - name: 2) Tam surum, yazdirmasiz (1 derlenmezse)
+        id: full2
+        if: steps.full.outcome != 'success'
+        continue-on-error: true
+        shell: bash
+        run: bash "$RUNNER_TEMP/run_build.sh" tam_yazdirmasiz pubspec_full2.yaml native_full2/native.dart 1
+
+      - name: 3) Temel surum (ikisi de derlenmezse)
+        id: base
+        if: steps.full.outcome != 'success' && steps.full2.outcome != 'success'
+        continue-on-error: true
+        shell: bash
+        run: bash "$RUNNER_TEMP/run_build.sh" temel pubspec.yaml - 0
+
+      - name: Hata gunluklerini yukle
+        if: steps.full.outcome != 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hata-gunlukleri
+          path: hata_gunlukleri/*
+          if-no-files-found: ignore
+
+      - name: APK'yi hazirla
+        id: pack
+        shell: bash
+        run: |
+          APK=build_apk/build/app/outputs/flutter-apk/app-release.apk
+          if [ ! -f "$APK" ]; then
+            echo "::error::APK olusmadi. Ustteki hata notlarina ve 'hata-gunlukleri' dosyasina bakin."
+            exit 1
+          fi
+          mkdir -p cikti
+          cp "$APK" cikti/IsTakip.apk
+          if [ "${{ steps.full.outcome }}" = "success" ]; then
+            echo "### Android: TAM surum derlendi (bildirim, parmak izi, konum, dosya, yazdirma var)" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ steps.full2.outcome }}" = "success" ]; then
+            echo "### Android: TAM surum derlendi ama YAZDIRMA YOK" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Android: TEMEL surum derlendi (bildirim, parmak izi, konum, dosya, yazdirma YOK)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: cikti/IsTakip.apk
