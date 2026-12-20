@@ -1,18 +1,16 @@
 import 'dart:convert';
 import 'dart:async' show Timer;
-import 'dart:io' show Directory, File, Platform, ZLibCodec;
 import 'dart:math' show Random;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:image_picker/image_picker.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'native.dart';
+import 'platform.dart';
 
 typedef R = Map<String, String>;
 
@@ -182,7 +180,6 @@ class Store extends ChangeNotifier {
   List<R> bakim = [];
   Map<String, String> telefon = {}, foto = {}, ayar = {}, gKat = {}, mKat = {}, renk = {};
   List<String> gKatList = [], mKatList = [];
-  late File _f;
   Map<String, CStat>? _cs;
   List<CStat>? _top;
   int _topY = -1;
@@ -196,7 +193,7 @@ class Store extends ChangeNotifier {
     if (id.isEmpty) return;
     for (final f in isFoto.where((x) => x['is'] == id).toList()) {
       try {
-        File(fp(f['yol'])).deleteSync();
+        deletePhoto(f['yol']);
       } catch (_) {}
     }
     isFoto.removeWhere((x) => x['is'] == id);
@@ -316,15 +313,10 @@ class Store extends ChangeNotifier {
       }).toList();
 
   Future<void> load() async {
-    final dir = (Platform.isWindows || Platform.isMacOS || Platform.isLinux) ? await getApplicationSupportDirectory() : await getApplicationDocumentsDirectory();
-    docsDir = dir.path;
-    _f = File('${dir.path}/veri_v2.json');
-    String raw;
-    if (await _f.exists()) {
-      raw = await _f.readAsString();
-    } else {
+    var raw = await loadStateRaw() ?? '';
+    if (raw.isEmpty) {
       raw = await rootBundle.loadString('assets/data.json');
-      await _f.writeAsString(raw);
+      saveStateRaw(raw);
     }
     _parse(raw);
   }
@@ -368,7 +360,7 @@ class Store extends ChangeNotifier {
     _avgYc = null;
     notifyListeners();
     planlaBildirim();
-    _f.writeAsString(export());
+    saveStateRaw(export());
   }
 
   Future<void> loadFrom(String asset) async {
@@ -384,15 +376,7 @@ class Store extends ChangeNotifier {
     final a = Map<String, String>.from(ayar);
     _parse('{"isler":[],"giderler":[],"mazot":[],"musteriler":[],"makinalar":[]}');
     if (a.isNotEmpty) ayar = a;
-    try {
-      final logo = (a['logo'] ?? '').split(RegExp(r'[\\/]')).last;
-      final d = Directory('$docsDir/fotolar');
-      if (d.existsSync()) {
-        for (final f in d.listSync()) {
-          if (f is File && f.path.split(RegExp(r'[\\/]')).last != logo) f.deleteSync();
-        }
-      }
-    } catch (_) {}
+    await clearPhotos((a['logo'] ?? '').split(RegExp(r'[\\/]')).last);
     commit();
   }
 
@@ -406,7 +390,14 @@ class Store extends ChangeNotifier {
     }
   }
 
-  String id() => 'u${DateTime.now().microsecondsSinceEpoch}';
+  // Tarayıcıda (web) zaman damgası milisaniye hassasiyetinde olduğu için aynı anda üretilen kimlikler çakışmasın diye artırılır
+  int _lastIdT = 0;
+  String id() {
+    var t = DateTime.now().microsecondsSinceEpoch;
+    if (t <= _lastIdT) t = _lastIdT + 1;
+    _lastIdT = t;
+    return 'u$t';
+  }
 
   void ensure(R r) {
     final m = (r['musteri'] ?? '').trim(), k = (r['makina'] ?? '').trim();
@@ -644,10 +635,6 @@ class Store extends ChangeNotifier {
     return out;
   }
 }
-
-String docsDir = '';
-// Kayıtlı foto yolunu (eski mutlak yol olsa bile) bugünkü uygulama klasörüne çevirir
-String fp(String? p) => (p == null || p.isEmpty) ? '' : '$docsDir/fotolar/${p.split(RegExp(r'[\\/]')).last}';
 
 final S = Store();
 class AyNotifier extends ValueNotifier<int> {
@@ -1722,10 +1709,8 @@ String toText(Rep r) {
 // ---- PDF ----
 Future<pw.ImageProvider?> _img(String? p) async {
   try {
-    if (p == null || p.isEmpty) return null;
-    final f = File(fp(p));
-    if (!await f.exists()) return null;
-    return pw.MemoryImage(await f.readAsBytes());
+    final b = await photoBytes(p);
+    return b == null ? null : pw.MemoryImage(b);
   } catch (_) {
     return null;
   }
@@ -1983,22 +1968,7 @@ List<int> toXlsx(Rep r) {
   return _zip(ordered);
 }
 
-Future<String?> shareBytes(List<int> bytes, String name) async {
-  if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
-    final dir = await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
-    final f = File('${dir.path}/$name');
-    await f.writeAsBytes(bytes);
-    try {
-      await launchUrl(Uri.file(f.path));
-    } catch (_) {}
-    return f.path;
-  }
-  final dir = await getTemporaryDirectory();
-  final f = File('${dir.path}/$name');
-  await f.writeAsBytes(bytes);
-  await SharePlus.instance.share(ShareParams(files: [XFile(f.path)], subject: name));
-  return null;
-}
+Future<String?> shareBytes(List<int> bytes, String name) => saveExport(bytes, name);
 
 Future<void> exportSheet(BuildContext c, String title, Rep Function(int, String?) build,
         {List<String> scopes = const [], String? selLabel, List<String> Function()? selOptions, bool musteri = false, bool multi = false}) =>
@@ -2107,7 +2077,7 @@ class _ExportState extends State<_ExportSheet> {
             if (busy) const LinearProgressIndicator(),
             ListTile(leading: const Icon(Icons.picture_as_pdf, color: red), title: const Text('PDF olarak paylaş / kaydet'), onTap: busy ? null : () => _go('pdf')),
             ListTile(leading: const Icon(Icons.print), title: const Text('Yazıcıya yazdır'), subtitle: const Text('Yazıcıyı seçip yazdırır', style: TextStyle(fontSize: 12)), onTap: busy ? null : () => _go('print')),
-            if (Platform.isWindows || Platform.isMacOS || Platform.isLinux)
+            if (isDesktop)
               ListTile(leading: const Icon(Icons.print_outlined, color: green), title: const Text('Varsayılan yazıcıya direkt yazdır'), subtitle: const Text('Pencere açmadan hemen yazdırır', style: TextStyle(fontSize: 12)), onTap: busy ? null : () => _go('printd')),
             ListTile(leading: const Icon(Icons.table_chart, color: green), title: const Text('Excel (.xlsx) olarak paylaş / kaydet'), onTap: busy ? null : () => _go('xlsx')),
             ListTile(leading: const Icon(Icons.chat, color: Color(0xFF25D366)), title: const Text('WhatsApp\'a metin olarak gönder'), onTap: busy ? null : () => _go('wa')),
@@ -3668,7 +3638,7 @@ class OzetTab extends StatelessWidget {
 
 // ============================ FOTOĞRAF / WHATSAPP ============================
 Future<String?> pickPhoto(BuildContext c, String key) async {
-  final desk = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+  final desk = isDesktop || kWebPlatform;
   final src = desk ? ImageSource.gallery : await showModalBottomSheet<ImageSource>(
       context: c,
       builder: (x) => SafeArea(
@@ -3681,11 +3651,7 @@ Future<String?> pickPhoto(BuildContext c, String key) async {
   try {
     final img = await ImagePicker().pickImage(source: src, maxWidth: 1400, imageQuality: 85);
     if (img == null) return null;
-    final d = Directory('$docsDir/fotolar');
-    if (!await d.exists()) await d.create(recursive: true);
-    final dest = '${d.path}/${key.replaceAll(RegExp(r'[^a-z0-9]'), '')}_${DateTime.now().millisecondsSinceEpoch}.jpg';
-    await File(img.path).copy(dest);
-    return dest;
+    return await storePickedPhoto(img, key);
   } catch (e) {
     if (c.mounted) msg(c, 'Fotoğraf alınamadı: $e');
     return null;
@@ -3699,8 +3665,8 @@ class MAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final col = mColor(name);
     final p = S.foto[norm(name)];
-    if (p != null && File(fp(p)).existsSync()) {
-      return Container(padding: const EdgeInsets.all(2), decoration: BoxDecoration(shape: BoxShape.circle, color: col), child: CircleAvatar(radius: 20, backgroundImage: FileImage(File(fp(p)))));
+    if (photoExists(p)) {
+      return Container(padding: const EdgeInsets.all(2), decoration: BoxDecoration(shape: BoxShape.circle, color: col), child: CircleAvatar(radius: 20, backgroundImage: photoProvider(p)));
     }
     return CircleAvatar(radius: 22, backgroundColor: col.withAlpha(45), child: Icon(machineIcon(name), color: col, size: 22));
   }
@@ -3709,7 +3675,7 @@ class MAvatar extends StatelessWidget {
 Widget machinePhoto(BuildContext c, String name) {
   final k = norm(name);
   final p = S.foto[k];
-  final has = p != null && File(fp(p)).existsSync();
+  final has = photoExists(p);
   return GestureDetector(
     onTap: () => showModalBottomSheet(
         context: c,
@@ -3744,7 +3710,7 @@ Widget machinePhoto(BuildContext c, String name) {
       decoration: BoxDecoration(color: cardC(c), borderRadius: BorderRadius.circular(16), border: Border.all(color: lineC(c))),
       child: has
           ? Stack(fit: StackFit.expand, children: [
-              Image.file(File(fp(p)), fit: BoxFit.cover),
+              photoImage(p, fit: BoxFit.cover),
               const Positioned(right: 8, bottom: 8, child: CircleAvatar(backgroundColor: Colors.black54, child: Icon(Icons.edit, color: Colors.white))),
             ])
           : const Center(
@@ -3848,7 +3814,7 @@ class _AyarState extends State<AyarPage> {
 
   @override
   Widget build(BuildContext context) {
-    final custom = logo != null && File(fp(logo)).existsSync();
+    final custom = photoExists(logo);
     return Scaffold(
       appBar: AppBar(title: const Text('Ayarlar')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
@@ -3869,7 +3835,7 @@ class _AyarState extends State<AyarPage> {
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(color: Colors.black, borderRadius: BorderRadius.circular(16), border: Border.all(color: line)),
             child: custom
-                ? Padding(padding: const EdgeInsets.all(8), child: Image.file(File(fp(logo)), fit: BoxFit.contain))
+                ? Padding(padding: const EdgeInsets.all(8), child: photoImage(logo, fit: BoxFit.contain))
                 : (noLogo
                     ? const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.add_photo_alternate_outlined, size: 40, color: Colors.white54), SizedBox(height: 6), Text('Logo ekle', style: TextStyle(color: Colors.white54))]))
                     : Padding(padding: const EdgeInsets.all(8), child: Image.asset('assets/logo.png', fit: BoxFit.contain))),
@@ -3898,7 +3864,7 @@ class _AyarState extends State<AyarPage> {
                   setState(() {});
                 }),
         ]),
-        if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) ...[
+        if (isDesktop) ...[
           const SizedBox(height: 8),
           const Text('Pencere düzeni (bilgisayar)', style: TextStyle(fontWeight: FontWeight.w700)),
           Wrap(spacing: 8, children: [
@@ -4337,8 +4303,8 @@ Future<LogoPack?> loadLogo() async {
   try {
     Uint8List? b;
     final p = S.ayar['logo'];
-    if (p != null && p.isNotEmpty && File(fp(p)).existsSync()) {
-      b = await File(fp(p)).readAsBytes();
+    if (p != null && p.isNotEmpty && photoExists(p)) {
+      b = await photoBytes(p);
     } else if (S.ayar['logo_yok'] != '1') {
       final d = await rootBundle.load('assets/logo.png');
       b = d.buffer.asUint8List(d.offsetInBytes, d.lengthInBytes);
@@ -4454,7 +4420,7 @@ void fotoGoster(BuildContext c, R f) => showDialog(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Flexible(
               child: InteractiveViewer(
-                child: Image.file(File(fp(f['yol'])), fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Padding(padding: EdgeInsets.all(40), child: Icon(Icons.broken_image, color: Colors.white54, size: 48))),
+                child: photoImage(f['yol'], fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Padding(padding: EdgeInsets.all(40), child: Icon(Icons.broken_image, color: Colors.white54, size: 48))),
               ),
             ),
             Padding(
@@ -4465,7 +4431,7 @@ void fotoGoster(BuildContext c, R f) => showDialog(
                     icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
                     onPressed: () {
                       try {
-                        File(fp(f['yol'])).deleteSync();
+                        deletePhoto(f['yol']);
                       } catch (_) {}
                       S.isFoto.remove(f);
                       S.commit();
@@ -4511,7 +4477,7 @@ Widget fotoBolum(BuildContext c, String jobId, String asama, String baslik, Icon
                   clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), color: line),
                   child: Stack(fit: StackFit.expand, children: [
-                    Image.file(File(fp(f['yol'])), fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: grey)),
+                    photoImage(f['yol'], fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: grey)),
                     Positioned(
                       left: 0,
                       right: 0,
@@ -5952,7 +5918,7 @@ Map<String, Uint8List> _xUnzip(Uint8List b) {
     final ln = bd.getUint16(lho + 26, Endian.little), le = bd.getUint16(lho + 28, Endian.little);
     final start = lho + 30 + ln + le;
     final data = Uint8List.sublistView(b, start, start + csize);
-    out[name] = method == 0 ? Uint8List.fromList(data) : Uint8List.fromList(ZLibCodec(raw: true).decode(data));
+    out[name] = method == 0 ? Uint8List.fromList(data) : inflateRaw(data);
   }
   return out;
 }
